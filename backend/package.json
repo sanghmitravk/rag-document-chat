@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "dotenv -e ../.env -- tsx watch src/server.ts",
     "start": "node dist/server.js",
-    "build": "tsc -p tsconfig.json",
+    "build": "if [ -z \"$DATABASE_URL\" ] && [ ! -f ../.env ] && [ ! -f .env ]; then export DATABASE_URL=postgresql://127.0.0.1:5432/virallens; fi && prisma generate && tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint src tests",
     "test": "vitest run",
