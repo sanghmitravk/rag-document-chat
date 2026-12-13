@@ -36,13 +36,52 @@ const TARGET_TOKENS = 900;
 const MAX_TOKENS = 1000;
 const OVERLAP_TOKENS = 130;
 
-function splitSentences(text: string) {
-  const cleaned = text.replace(/\s+/g, " ").trim();
-  if (!cleaned) return [];
-  return cleaned
-    .split(/(?<=[.!?])\s+(?=[A-Z0-9"“(])/)
-    .map((part) => part.trim())
+export function isSectionHeading(line: string) {
+  const text = line.trim();
+  if (text.length < 3 || text.length > 40) return false;
+  if (!/^[A-Z]/.test(text)) return false;
+  if (text.includes(":")) return false;
+  if (/[.!?]["”]?$/.test(text)) return false;
+  if (/[@|]|[0-9]/.test(text)) return false;
+  const words = text.split(/\s+/);
+  return words.length >= 1 && words.length <= 6;
+}
+
+function rejoinWrappedLines(text: string) {
+  const raw = text
+    .split(/\n+/)
+    .map((line) => line.replace(/[ \t]+/g, " ").trim())
     .filter(Boolean);
+  const joined: string[] = [];
+  for (const line of raw) {
+    const previous = joined[joined.length - 1];
+    if (previous && previous.endsWith("-") && /^[a-z]/.test(line)) {
+      joined[joined.length - 1] = `${previous.slice(0, -1)}${line}`;
+      continue;
+    }
+    if (previous && !/[.!?:"”]$/.test(previous) && /^[a-z(“"]/.test(line)) {
+      joined[joined.length - 1] = `${previous} ${line}`;
+      continue;
+    }
+    joined.push(line);
+  }
+  return joined;
+}
+
+export function splitPassage(text: string) {
+  const units: string[] = [];
+  for (const rawLine of rejoinWrappedLines(text)) {
+    for (const bulletPart of rawLine.split(/[●•]\s*/)) {
+      const line = bulletPart.replace(/[ \t]+/g, " ").trim().replace(/^[-–—]\s+/, "");
+      if (!line) continue;
+      const sentences = line
+        .split(/(?<=[.!?])\s+(?=[A-Z0-9"“(])/)
+        .map((part) => part.trim())
+        .filter(Boolean);
+      units.push(...sentences);
+    }
+  }
+  return units;
 }
 
 function splitOversized(sentence: Sentence): Sentence[] {
@@ -111,8 +150,7 @@ function overlap(sentences: Sentence[]) {
 function toChunk(sentences: Sentence[]): DraftChunk | null {
   const content = sentences
     .map((sentence) => sentence.text)
-    .join(" ")
-    .replace(/\s+/g, " ")
+    .join("\n")
     .trim();
   if (!content) return null;
   return {
@@ -125,16 +163,18 @@ function toChunk(sentences: Sentence[]): DraftChunk | null {
 
 export function chunkParts(parts: TextPart[]): DraftChunk[] {
   const sentences = parts
-    .flatMap((part) =>
-      splitSentences(part.text).flatMap((text) =>
-        splitOversized({
+    .flatMap((part) => {
+      let section = part.heading;
+      return splitPassage(part.text).flatMap((text) => {
+        if (isSectionHeading(text)) section = text;
+        return splitOversized({
           text,
           tokens: countTokens(text),
           pageNumber: part.pageNumber,
-          heading: part.heading,
-        }),
-      ),
-    )
+          heading: section,
+        });
+      });
+    })
     .filter((sentence) => sentence.text.trim().length > 0);
 
   const chunks: DraftChunk[] = [];
@@ -147,8 +187,14 @@ export function chunkParts(parts: TextPart[]): DraftChunk[] {
     const chunk = toChunk(buffer);
     const previous = chunks[chunks.length - 1];
     if (chunk && (!previous || previous.content !== chunk.content)) {
-      if (chunk.tokenCount < 40 && previous && previous.tokenCount + chunk.tokenCount <= MAX_TOKENS) {
-        previous.content = `${previous.content} ${chunk.content}`.trim();
+      const sameHeading = (previous?.sectionHeading ?? null) === (chunk.sectionHeading ?? null);
+      if (
+        chunk.tokenCount < 40 &&
+        previous &&
+        sameHeading &&
+        previous.tokenCount + chunk.tokenCount <= MAX_TOKENS
+      ) {
+        previous.content = `${previous.content}\n${chunk.content}`.trim();
         previous.tokenCount = countTokens(previous.content);
         previous.pageNumber = previous.pageNumber ?? chunk.pageNumber;
         previous.sectionHeading = previous.sectionHeading ?? chunk.sectionHeading;
@@ -168,6 +214,8 @@ export function chunkParts(parts: TextPart[]): DraftChunk[] {
   };
 
   for (const sentence of sentences) {
+    const bufferHeading = buffer[buffer.length - 1]?.heading ?? null;
+    if (buffer.length > 0 && sentence.heading !== bufferHeading) emit(false);
     if (tokens > 0 && tokens + sentence.tokens > TARGET_TOKENS && tokens >= 500) {
       emit(true);
     }

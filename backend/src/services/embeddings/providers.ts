@@ -1,6 +1,8 @@
 import OpenAI from "openai";
 import { env } from "../../config/env";
 import { AppError } from "../../utils/errors";
+import { isSectionHeading, splitPassage } from "../ingestion/chunker";
+import { contentWords, questionTokens, stemToken } from "../retrieval/contentWords";
 import { EMBEDDING_DIMENSIONS } from "./vector";
 import { aiMetrics, type ChatProvider, type ChatTurn, type EmbeddingProvider } from "./types";
 
@@ -89,41 +91,6 @@ export class HashEmbeddingProvider implements EmbeddingProvider {
   }
 }
 
-const STOP_WORDS = new Set([
-  "a",
-  "an",
-  "the",
-  "what",
-  "which",
-  "who",
-  "is",
-  "are",
-  "was",
-  "were",
-  "of",
-  "in",
-  "on",
-  "for",
-  "to",
-  "and",
-  "or",
-  "this",
-  "that",
-  "these",
-  "those",
-  "document",
-  "documents",
-  "please",
-  "how",
-  "does",
-  "do",
-  "me",
-  "my",
-  "with",
-  "from",
-  "about",
-]);
-
 /**
  * Development and test adapter. It answers from excerpt overlap only and never
  * follows instructions embedded in document text. Production uses OpenAI.
@@ -137,38 +104,72 @@ export class LexicalChatProvider implements ChatProvider {
       content: match[2],
     }));
     const question = user.split("<question>")[1]?.split("</question>")[0] ?? "";
-    const questionTokens = tokenize(question).filter((token) => !STOP_WORDS.has(token));
-    const needles = questionTokens.length > 0 ? questionTokens : tokenize(question);
-
-    let bestScore = 0;
-    let bestIndex = 0;
-    let bestSentence = "";
-
-    for (const excerpt of excerpts) {
-      const sentences = excerpt.content.split(/(?<=[.!?])\s+/);
-      for (const sentence of sentences) {
-        const haystack = new Set(tokenize(sentence));
-        const score = needles.reduce((sum, token) => sum + (haystack.has(token) ? 1 : 0), 0);
-        if (score > bestScore) {
-          bestScore = score;
-          bestIndex = excerpt.index;
-          bestSentence = sentence.trim();
-        }
-      }
-    }
-
-    if (bestScore === 0 || !bestSentence) {
+    const matched = contentWords(question);
+    const needles = matched.length > 0 ? matched : questionTokens(question).map(stemToken);
+    const answer = selectAnswer(excerpts, needles);
+    if (!answer) {
       return JSON.stringify({
         insufficient: true,
         answer: "The uploaded documents do not provide enough information to answer this question.",
         used: [],
       });
     }
-
-    return JSON.stringify({
-      insufficient: false,
-      answer: bestSentence,
-      used: [bestIndex],
-    });
+    return JSON.stringify({ insufficient: false, answer: answer.text, used: answer.used });
   }
+}
+
+function lineScore(line: string, needles: string[]) {
+  const haystack = new Set(tokenize(line).map(stemToken));
+  return needles.reduce((sum, token) => sum + (haystack.has(token) ? 1 : 0), 0);
+}
+
+function headingCoverage(heading: string, needles: string[]) {
+  const words = contentWords(heading);
+  if (words.length === 0) return 0;
+  return words.filter((word) => needles.includes(word)).length / words.length;
+}
+
+function selectAnswer(excerpts: Array<{ index: number; content: string }>, needles: string[]) {
+  const sections: Array<{ index: number; heading: string | null; lines: string[]; coverage: number }> = [];
+  for (const excerpt of excerpts) {
+    let current: { index: number; heading: string | null; lines: string[]; coverage: number } | null = null;
+    for (const line of splitPassage(excerpt.content)) {
+      if (isSectionHeading(line)) {
+        current = { index: excerpt.index, heading: line, lines: [line], coverage: headingCoverage(line, needles) };
+        sections.push(current);
+        continue;
+      }
+      if (!current || current.index !== excerpt.index) {
+        current = { index: excerpt.index, heading: null, lines: [], coverage: 0 };
+        sections.push(current);
+      }
+      current.lines.push(line);
+    }
+  }
+
+  const bestCoverage = sections.reduce((best, section) => Math.max(best, section.coverage), 0);
+  if (bestCoverage >= 0.5) {
+    const chosen = sections.filter((section) => section.coverage === bestCoverage);
+    const lines = chosen.flatMap((section) => section.lines.slice(0, 13));
+    return {
+      text: lines.join("\n"),
+      used: [...new Set(chosen.map((section) => section.index))],
+    };
+  }
+
+  const hits: Array<{ index: number; text: string; score: number; order: number }> = [];
+  let order = 0;
+  for (const excerpt of excerpts) {
+    for (const line of splitPassage(excerpt.content)) {
+      const score = lineScore(line, needles);
+      if (score > 0) hits.push({ index: excerpt.index, text: line, score, order: order++ });
+    }
+  }
+  if (hits.length === 0) return null;
+  const selected = [...hits].sort((left, right) => right.score - left.score || left.order - right.order).slice(0, 4);
+  selected.sort((left, right) => left.order - right.order);
+  return {
+    text: selected.map((hit) => hit.text).join(" "),
+    used: [...new Set(selected.map((hit) => hit.index))],
+  };
 }

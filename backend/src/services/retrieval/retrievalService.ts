@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { env } from "../../config/env";
 import { prisma } from "../../lib/prisma";
 import { vectorLiteral } from "../embeddings/vector";
+import { keywordSearchQuery } from "./contentWords";
 
 export type RetrievedChunk = {
   id: string;
@@ -65,6 +66,11 @@ export async function retrieveChunks(input: {
   const candidateLimit = Math.max(limit * 3, 12);
   const filter = scopeFilter(input.documentIds);
   const literal = vectorLiteral(input.queryEmbedding);
+  const keyword = keywordSearchQuery(input.query);
+  const tsquery =
+    keyword.mode === "or"
+      ? Prisma.sql`websearch_to_tsquery('english', ${keyword.text})`
+      : Prisma.sql`plainto_tsquery('english', ${keyword.text})`;
 
   const vectorRows = await prisma.$queryRaw<SearchRow[]>`
     SELECT
@@ -103,7 +109,7 @@ export async function retrieveChunks(input: {
       c."sectionHeading",
       d.name AS "documentName",
       v."versionNumber" AS "versionNumber",
-      ts_rank_cd(to_tsvector('english', c.content), plainto_tsquery('english', ${input.query})) AS "keywordRank"
+      ts_rank_cd(to_tsvector('english', c.content), ${tsquery}) AS "keywordRank"
     FROM "DocumentChunk" c
     INNER JOIN "Document" d ON d.id = c."documentId"
     INNER JOIN "DocumentVersion" v ON v.id = c."documentVersionId"
@@ -112,7 +118,7 @@ export async function retrieveChunks(input: {
       AND d.status = 'INDEXED'::"DocumentStatus"
       AND v.status = 'INDEXED'::"DocumentStatus"
       AND d."activeVersionId" = c."documentVersionId"
-      AND to_tsvector('english', c.content) @@ plainto_tsquery('english', ${input.query})
+      AND to_tsvector('english', c.content) @@ ${tsquery}
       ${filter}
     ORDER BY "keywordRank" DESC
     LIMIT ${candidateLimit}

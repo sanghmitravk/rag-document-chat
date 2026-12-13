@@ -5,10 +5,17 @@ export const dynamic = "force-dynamic";
 
 const HOP_BY_HOP = new Set(["connection", "keep-alive", "transfer-encoding", "content-encoding", "content-length"]);
 
+function backendBase(): URL {
+  // Bracket access stays dynamic so Next.js does not inline this at build time.
+  // Vercel injects BACKEND_URL from the frontend service binding at runtime.
+  const configured = process.env["BACKEND_URL"];
+  const base = configured && configured.length > 0 ? configured : "http://127.0.0.1:4000";
+  return new URL(base.endsWith("/") ? base : `${base}/`);
+}
+
 async function proxy(request: NextRequest, context: { params: Promise<{ path: string[] }> }) {
   const { path } = await context.params;
-  const backend = process.env["BACKEND_URL"] || "http://127.0.0.1:4000";
-  const target = `${backend}/api/${path.join("/")}${request.nextUrl.search}`;
+  const target = new URL(`api/${path.join("/")}${request.nextUrl.search}`, backendBase());
   const headers = new Headers(request.headers);
   headers.delete("host");
 
