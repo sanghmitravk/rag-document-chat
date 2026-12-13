@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArrowRight, FileSearch, LockKeyhole, Quote, ShieldCheck } from "lucide-react";
 import { Logo } from "@/components/logo";
+import { redirectIfSignedIn } from "@/lib/session";
 
 const features = [
   {
@@ -25,7 +26,8 @@ const features = [
   },
 ];
 
-export default function LandingPage() {
+export default async function LandingPage() {
+  await redirectIfSignedIn();
   return (
     <div className="min-h-screen bg-mist">
       <header className="mx-auto flex max-w-6xl items-center justify-between px-6 py-5">
