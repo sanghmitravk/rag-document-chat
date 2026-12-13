@@ -11,10 +11,13 @@ for (const file of envFiles) {
   }
 }
 
-const booleanFromEnv = z
-  .string()
-  .optional()
-  .transform((value) => value === "true");
+const booleanFromEnv = (fallback: boolean) =>
+  z
+    .string()
+    .optional()
+    .transform((value) => (value === undefined ? fallback : value === "true"));
+
+const production = process.env.NODE_ENV === "production";
 
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -22,8 +25,8 @@ const schema = z.object({
   DATABASE_URL: z.string().min(1),
   JWT_SECRET: z.string().min(32),
   CORS_ORIGIN: z.string().default("http://localhost:3000"),
-  COOKIE_SECURE: booleanFromEnv,
-  TRUST_PROXY: booleanFromEnv,
+  COOKIE_SECURE: booleanFromEnv(production),
+  TRUST_PROXY: booleanFromEnv(production),
   STORAGE_PATH: z.string().default("./storage"),
   MAX_UPLOAD_BYTES: z.coerce.number().int().positive().default(10 * 1024 * 1024),
   AI_PROVIDER: z.enum(["openai", "test"]).default("openai"),
@@ -36,7 +39,7 @@ const schema = z.object({
   INGESTION_MODE: z.enum(["sync", "async"]).default("async"),
   BCRYPT_ROUNDS: z.coerce.number().int().min(4).max(15).default(12),
   LOG_LEVEL: z.string().default("info"),
-  RATE_LIMIT_DISABLED: booleanFromEnv,
+  RATE_LIMIT_DISABLED: booleanFromEnv(false),
 });
 
 const parsed = schema.safeParse(process.env);

@@ -25,3 +25,7 @@ export function createApp() {
   app.use(errorHandler);
   return app;
 }
+
+// Vercel loads this file because it imports Express, and it invokes the default export.
+const app = createApp();
+export default app;

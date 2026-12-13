@@ -1,9 +1,7 @@
-import { createApp } from "./app";
+import app from "./app";
 import { env } from "./config/env";
 import { logger } from "./utils/logger";
 import { runPendingCleanups } from "./services/storage/cleanupService";
-
-const app = createApp();
 
 app.listen(env.PORT, () => {
   logger.info({ port: env.PORT }, "ViralLens API listening");

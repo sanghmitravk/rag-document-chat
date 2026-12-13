@@ -18,15 +18,21 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   const target = new URL(`api/${path.join("/")}${request.nextUrl.search}`, backendBase());
   const headers = new Headers(request.headers);
   headers.delete("host");
+  for (const key of HOP_BY_HOP) headers.delete(key);
 
   const method = request.method;
   const hasBody = method !== "GET" && method !== "HEAD";
-  const response = await fetch(target, {
-    method,
-    headers,
-    body: hasBody ? await request.arrayBuffer() : undefined,
-    redirect: "manual",
-  });
+  let response: Response;
+  try {
+    response = await fetch(target, {
+      method,
+      headers,
+      body: hasBody ? await request.arrayBuffer() : undefined,
+      redirect: "manual",
+    });
+  } catch {
+    return Response.json({ error: { code: "BACKEND_UNAVAILABLE", message: "The API is unavailable." } }, { status: 502 });
+  }
 
   const outbound = new Headers();
   response.headers.forEach((value, key) => {
