@@ -1,0 +1,15 @@
+node_modules
+**/node_modules
+**/.next
+**/dist
+storage
+backend/storage
+backend/storage-test
+.git
+.env
+**/.env
+**/.env.local
+coverage
+playwright-report
+test-results
+*.log

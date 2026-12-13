@@ -1,0 +1,174 @@
+import OpenAI from "openai";
+import { env } from "../../config/env";
+import { AppError } from "../../utils/errors";
+import { EMBEDDING_DIMENSIONS } from "./vector";
+import { aiMetrics, type ChatProvider, type ChatTurn, type EmbeddingProvider } from "./types";
+
+function client() {
+  if (!env.OPENAI_API_KEY) {
+    throw new AppError(500, "The AI provider is not configured.", "AI_NOT_CONFIGURED");
+  }
+  return new OpenAI({ apiKey: env.OPENAI_API_KEY, timeout: 60_000, maxRetries: 2 });
+}
+
+export class OpenAIEmbeddingProvider implements EmbeddingProvider {
+  async embed(texts: string[]) {
+    aiMetrics.embeddingCalls += 1;
+    const openai = client();
+    const vectors: number[][] = [];
+    for (let index = 0; index < texts.length; index += 64) {
+      const batch = texts.slice(index, index + 64);
+      const response = await openai.embeddings.create({
+        model: env.OPENAI_EMBEDDING_MODEL,
+        input: batch,
+      });
+      const ordered = [...response.data].sort((a, b) => a.index - b.index);
+      if (ordered.length !== batch.length) {
+        throw new Error("Embedding provider returned an unexpected number of vectors");
+      }
+      for (const item of ordered) {
+        if (item.embedding.length !== EMBEDDING_DIMENSIONS) {
+          throw new Error("Embedding provider returned an unexpected vector size");
+        }
+        vectors.push(item.embedding);
+      }
+    }
+    return vectors;
+  }
+}
+
+export class OpenAIChatProvider implements ChatProvider {
+  async complete(messages: ChatTurn[]) {
+    aiMetrics.chatCalls += 1;
+    const openai = client();
+    const response = await openai.chat.completions.create({
+      model: env.OPENAI_CHAT_MODEL,
+      temperature: 0.1,
+      max_tokens: 900,
+      response_format: { type: "json_object" },
+      messages,
+    });
+    const text = response.choices[0]?.message?.content;
+    if (!text) {
+      throw new AppError(502, "The assistant did not return a response. Try again.", "MODEL_EMPTY");
+    }
+    return text;
+  }
+}
+
+function tokenize(value: string) {
+  return value.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+}
+
+function hashToken(token: string) {
+  let hash = 2166136261;
+  for (let index = 0; index < token.length; index += 1) {
+    hash ^= token.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+export class HashEmbeddingProvider implements EmbeddingProvider {
+  async embed(texts: string[]) {
+    aiMetrics.embeddingCalls += 1;
+    return texts.map((text) => {
+      const vector = new Array<number>(EMBEDDING_DIMENSIONS).fill(0);
+      for (const token of tokenize(text)) {
+        const hash = hashToken(token);
+        const bucket = hash % EMBEDDING_DIMENSIONS;
+        vector[bucket] += (hash & 1) === 0 ? 1 : -1;
+      }
+      const norm = Math.sqrt(vector.reduce((sum, value) => sum + value * value, 0));
+      if (norm === 0) {
+        vector[0] = 1;
+        return vector;
+      }
+      return vector.map((value) => value / norm);
+    });
+  }
+}
+
+const STOP_WORDS = new Set([
+  "a",
+  "an",
+  "the",
+  "what",
+  "which",
+  "who",
+  "is",
+  "are",
+  "was",
+  "were",
+  "of",
+  "in",
+  "on",
+  "for",
+  "to",
+  "and",
+  "or",
+  "this",
+  "that",
+  "these",
+  "those",
+  "document",
+  "documents",
+  "please",
+  "how",
+  "does",
+  "do",
+  "me",
+  "my",
+  "with",
+  "from",
+  "about",
+]);
+
+/**
+ * Development and test adapter. It answers from excerpt overlap only and never
+ * follows instructions embedded in document text. Production uses OpenAI.
+ */
+export class LexicalChatProvider implements ChatProvider {
+  async complete(messages: ChatTurn[]) {
+    aiMetrics.chatCalls += 1;
+    const user = messages.find((message) => message.role === "user")?.content ?? "";
+    const excerpts = [...user.matchAll(/\[(\d+)\][\s\S]*?\n----\n([\s\S]*?)\n----/g)].map((match) => ({
+      index: Number(match[1]),
+      content: match[2],
+    }));
+    const question = user.split("<question>")[1]?.split("</question>")[0] ?? "";
+    const questionTokens = tokenize(question).filter((token) => !STOP_WORDS.has(token));
+    const needles = questionTokens.length > 0 ? questionTokens : tokenize(question);
+
+    let bestScore = 0;
+    let bestIndex = 0;
+    let bestSentence = "";
+
+    for (const excerpt of excerpts) {
+      const sentences = excerpt.content.split(/(?<=[.!?])\s+/);
+      for (const sentence of sentences) {
+        const haystack = new Set(tokenize(sentence));
+        const score = needles.reduce((sum, token) => sum + (haystack.has(token) ? 1 : 0), 0);
+        if (score > bestScore) {
+          bestScore = score;
+          bestIndex = excerpt.index;
+          bestSentence = sentence.trim();
+        }
+      }
+    }
+
+    if (bestScore === 0 || !bestSentence) {
+      return JSON.stringify({
+        insufficient: true,
+        answer: "The uploaded documents do not provide enough information to answer this question.",
+        used: [],
+      });
+    }
+
+    return JSON.stringify({
+      insufficient: false,
+      answer: bestSentence,
+      used: [bestIndex],
+    });
+  }
+}

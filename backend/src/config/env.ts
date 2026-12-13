@@ -1,0 +1,60 @@
+import dotenv from "dotenv";
+import fs from "fs";
+import path from "path";
+import { z } from "zod";
+
+const envFiles = [path.resolve(process.cwd(), ".env"), path.resolve(process.cwd(), "../.env")];
+
+for (const file of envFiles) {
+  if (fs.existsSync(file)) {
+    dotenv.config({ path: file, override: false });
+  }
+}
+
+const booleanFromEnv = z
+  .string()
+  .optional()
+  .transform((value) => value === "true");
+
+const schema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  PORT: z.coerce.number().default(4000),
+  DATABASE_URL: z.string().min(1),
+  JWT_SECRET: z.string().min(32),
+  CORS_ORIGIN: z.string().default("http://localhost:3000"),
+  COOKIE_SECURE: booleanFromEnv,
+  TRUST_PROXY: booleanFromEnv,
+  STORAGE_PATH: z.string().default("./storage"),
+  MAX_UPLOAD_BYTES: z.coerce.number().int().positive().default(10 * 1024 * 1024),
+  AI_PROVIDER: z.enum(["openai", "test"]).default("openai"),
+  OPENAI_API_KEY: z.string().optional().default(""),
+  OPENAI_EMBEDDING_MODEL: z.string().default("text-embedding-3-small"),
+  OPENAI_CHAT_MODEL: z.string().default("gpt-4o-mini"),
+  EMBEDDING_DIMENSIONS: z.coerce.number().int().positive().default(1536),
+  RAG_TOP_K: z.coerce.number().int().min(1).max(20).default(6),
+  RAG_MIN_SIMILARITY: z.coerce.number().min(0).max(1).default(0.2),
+  INGESTION_MODE: z.enum(["sync", "async"]).default("async"),
+  BCRYPT_ROUNDS: z.coerce.number().int().min(4).max(15).default(12),
+  LOG_LEVEL: z.string().default("info"),
+  RATE_LIMIT_DISABLED: booleanFromEnv,
+});
+
+const parsed = schema.safeParse(process.env);
+
+if (!parsed.success) {
+  throw new Error(`Invalid environment configuration: ${JSON.stringify(parsed.error.flatten().fieldErrors)}`);
+}
+
+export const env = parsed.data;
+
+if (env.NODE_ENV === "production" && env.AI_PROVIDER !== "openai") {
+  throw new Error("AI_PROVIDER must be openai in production");
+}
+
+if (env.AI_PROVIDER === "openai" && env.OPENAI_API_KEY.length < 20 && env.NODE_ENV !== "test") {
+  throw new Error("OPENAI_API_KEY is required when AI_PROVIDER=openai");
+}
+
+if (env.EMBEDDING_DIMENSIONS !== 1536) {
+  throw new Error("EMBEDDING_DIMENSIONS must be 1536 to match the pgvector column");
+}
