@@ -6,10 +6,10 @@ coverage
 playwright-report
 test-results
 blob-report
-storage
-storage-test
-backend/storage
-backend/storage-test
+/storage/
+/storage-test/
+/backend/storage/
+/backend/storage-test/
 *.log
 .env
 .env.local
