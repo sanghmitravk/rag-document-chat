@@ -1,12 +1,16 @@
-import dotenv from "dotenv";
 import fs from "fs";
+import { createRequire } from "module";
 import path from "path";
 import { z } from "zod";
 
-const envFiles = [path.resolve(process.cwd(), ".env"), path.resolve(process.cwd(), "../.env")];
+const envFiles = [path.resolve(process.cwd(), ".env"), path.resolve(process.cwd(), "../.env")].filter((file) =>
+  fs.existsSync(file),
+);
 
-for (const file of envFiles) {
-  if (fs.existsSync(file)) {
+// Vercel injects process.env and does not include this package in the function.
+if (envFiles.length > 0) {
+  const dotenv = createRequire(__filename)("dotenv") as typeof import("dotenv");
+  for (const file of envFiles) {
     dotenv.config({ path: file, override: false });
   }
 }
