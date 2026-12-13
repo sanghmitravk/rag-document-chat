@@ -5,13 +5,17 @@ import { AppError } from "../../utils/errors";
 
 const ALLOWED_KEY = /^[0-9a-f-]{36}\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.(pdf|docx|txt|md)$/;
 
+export function assertStorageKey(storageKey: string) {
+  if (!storageKey || storageKey.includes("\0") || !ALLOWED_KEY.test(storageKey)) {
+    throw new AppError(400, "Invalid storage key.", "INVALID_STORAGE_KEY");
+  }
+}
+
 export class LocalFileStorage {
   constructor(private readonly root = path.resolve(env.STORAGE_PATH)) {}
 
   resolve(storageKey: string) {
-    if (!storageKey || storageKey.includes("\0") || !ALLOWED_KEY.test(storageKey)) {
-      throw new AppError(400, "Invalid storage key.", "INVALID_STORAGE_KEY");
-    }
+    assertStorageKey(storageKey);
     const full = path.resolve(this.root, storageKey);
     const rootWithSep = this.root.endsWith(path.sep) ? this.root : `${this.root}${path.sep}`;
     if (!full.startsWith(rootWithSep)) {

@@ -3,7 +3,7 @@ import type { Document, DocumentStatus, DocumentVersion } from "@prisma/client";
 import { prisma } from "../../lib/prisma";
 import { AppError } from "../../utils/errors";
 import { asciiDownloadName, detectFile, safeDisplayName } from "./fileValidation";
-import { storage } from "../storage/localStorage";
+import { storage } from "../storage";
 import { scheduleIngestion } from "../ingestion/ingestionService";
 import { runPendingCleanups } from "../storage/cleanupService";
 

@@ -6,7 +6,7 @@ import { env } from "../../config/env";
 import { getEmbeddingProvider } from "../embeddings";
 import { vectorLiteral } from "../embeddings/vector";
 import { detectFile, type DetectedFile } from "../documents/fileValidation";
-import { storage } from "../storage/localStorage";
+import { storage } from "../storage";
 import { chunkParts } from "./chunker";
 import { extractDocument } from "./extractDocument";
 
@@ -142,7 +142,9 @@ async function indexVersion(documentId: string, versionId: string) {
 }
 
 export function scheduleIngestion(documentId: string, versionId: string) {
-  if (env.INGESTION_MODE === "sync") {
+  // Blob uploads run on Vercel, which freezes the function after the response.
+  // Index the file before the handler returns so the object is still readable.
+  if (env.INGESTION_MODE === "sync" || env.BLOB_READ_WRITE_TOKEN.length > 0) {
     return processVersion(documentId, versionId);
   }
   setImmediate(() => {

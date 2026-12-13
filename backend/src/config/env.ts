@@ -32,6 +32,7 @@ const schema = z.object({
   COOKIE_SECURE: booleanFromEnv(production),
   TRUST_PROXY: booleanFromEnv(production),
   STORAGE_PATH: z.string().default("./storage"),
+  BLOB_READ_WRITE_TOKEN: z.string().optional().default(""),
   MAX_UPLOAD_BYTES: z.coerce.number().int().positive().default(10 * 1024 * 1024),
   AI_PROVIDER: z.enum(["openai", "test"]).default("openai"),
   OPENAI_API_KEY: z.string().optional().default(""),

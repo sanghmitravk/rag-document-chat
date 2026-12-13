@@ -1,6 +1,6 @@
 import { prisma } from "../../lib/prisma";
 import { logger } from "../../utils/logger";
-import { storage } from "./localStorage";
+import { storage } from "./index";
 
 export async function runPendingCleanups() {
   const tasks = await prisma.storageCleanup.findMany({
