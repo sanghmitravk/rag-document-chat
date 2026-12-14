@@ -56,8 +56,11 @@ export async function register(input: z.infer<typeof registerSchema>) {
 
 export async function login(input: z.infer<typeof loginSchema>) {
   const user = await prisma.user.findUnique({ where: { email: input.email } });
-  const valid = await verifyPassword(input.password, user?.passwordHash ?? null);
-  if (!user || !valid) {
+  if (!user) {
+    throw new AppError(401, "Account not created.", "ACCOUNT_NOT_CREATED");
+  }
+  const valid = await verifyPassword(input.password, user.passwordHash);
+  if (!valid) {
     throw new AppError(401, "Invalid email or password.", "INVALID_CREDENTIALS");
   }
   return presentUser(user);

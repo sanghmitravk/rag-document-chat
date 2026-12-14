@@ -38,6 +38,8 @@ describe("authentication", () => {
       password,
     });
     expect(missing.status).toBe(401);
+    expect(missing.body.error.code).toBe("ACCOUNT_NOT_CREATED");
+    expect(missing.body.error.message).toBe("Account not created.");
 
     const login = await request(app).post("/api/auth/login").send({ email, password });
     expect(login.status).toBe(200);
